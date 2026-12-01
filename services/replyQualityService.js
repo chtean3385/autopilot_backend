@@ -121,6 +121,19 @@ async function buildCompanyFacts() {
     + `Office address: ${address}\nGoogle Maps: ${map}\nWebsite: ${site}\nPhone/WhatsApp: +91 84607 65785`;
 }
 
+// The drafter sometimes copies a WhatsApp template's empty slot from the history — a lead got
+// "Thank you for your interest, Dr. {{1}}!" on 2026-10-29. A free-text reply never has slots:
+// drop them (with a title right before one) and tidy the punctuation left behind.
+function stripTemplatePlaceholders(raw) {
+  return String(raw)
+    .replace(/[ \t]*,?[ \t]*\b(?:Dr|Mr|Mrs|Ms|Shri|Smt)\.?[ \t]*\{\{\s*\w+\s*\}\}/gi, '')
+    .replace(/[ \t]*\{\{\s*\w+\s*\}\}/g, '')
+    .replace(/[ \t]+([,.!?])/g, '$1')
+    .replace(/,([.!?])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+}
+
 async function draftReply(context, revisionFeedback) {
   const { lead, incomingMessage, conversationHistory, playbookExamples, portfolioItems, serviceContext, playbookNotes, agent, channel, extraContext } = context;
   const historyText = buildHistoryText(conversationHistory);
@@ -138,7 +151,7 @@ async function draftReply(context, revisionFeedback) {
   }, { purpose: 'reply_draft', leadId: context.leadId ?? null });
 
   const parsed = JSON.parse(response.choices[0].message.content);
-  const text = (parsed.text || '').trim();
+  const text = stripTemplatePlaceholders(parsed.text || '');
   const meta = channel === 'whatsapp'
     ? {
         status: ['CONTINUE', 'WARM', 'COLD', 'QUALIFIED', 'NOT_INTERESTED'].includes(parsed.status) ? parsed.status : 'CONTINUE',

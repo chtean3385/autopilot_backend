@@ -9,14 +9,31 @@ const router = express.Router();
 // (error_message → failed, read_at → read, delivered_at → delivered, else sent) and, if any,
 // the latest inbound reply. Capped at 400 threads. unread_count counts replies that landed
 // after hotel_leads.inbox_last_read_at (stamped when the thread is opened).
+// Every chat where the lead really replied (or is flagged for you) is always included — before
+// 2026-12-01 only the newest 400 threads loaded, so a lead who said "Yes" a month ago (thread
+// #1,872 of 3,040) could not be found even by searching their number. ?q= searches all threads
+// server-side by name / number / their reply text.
 router.get('/', async (req, res) => {
   try {
+    const q = String(req.query.q || '').trim();
+    const qDigits = q.replace(/\D/g, '');
+    const params = [];
+    let keep = `rn <= 400 OR human_replied OR needs_attention`;
+    if (q) {
+      params.push(`%${q}%`);
+      keep = `(hotel_name ILIKE $1 OR response_text ILIKE $1 OR last_out_text ILIKE $1`;
+      if (qDigits.length >= 4) { params.push(`%${qDigits}%`); keep += ` OR whatsapp_number LIKE $2`; }
+      keep += ')';
+    }
     const result = await pool.query(`
+      SELECT * FROM (
+      SELECT *, ROW_NUMBER() OVER (ORDER BY last_activity_at DESC NULLS LAST) AS rn FROM (
       WITH threads AS (
         SELECT lead_id,
                MAX(sent_at)               AS last_sent_at,
                MAX(response_received_at)  AS last_reply_at,
-               bool_or(response_received) AS has_replied
+               bool_or(response_received) AS has_replied,
+               bool_or(response_received AND is_auto_reply IS NOT TRUE) AS human_replied
         FROM outreach_logs
         GROUP BY lead_id
       ),
@@ -51,6 +68,7 @@ router.get('/', async (req, res) => {
              ELSE lo.message_text END, 200) AS last_out_text,
         lr.response_text, lr.response_received_at, lr.qualified_for_demo, lr.lead_status_after,
         COALESCE(t.has_replied, false) AS has_replied,
+        COALESCE(t.human_replied, false) AS human_replied,
         hl.hotel_name, hl.owner_name, hl.whatsapp_number, hl.city,
         hl.status AS lead_status, hl.archived_at,
         hl.needs_attention, hl.needs_attention_reason, hl.ai_paused,
@@ -67,9 +85,12 @@ router.get('/', async (req, res) => {
       -- No channel filter: threads come only from outreach_logs (WhatsApp sends/replies), so any
       -- lead here has a WhatsApp conversation — including email-channel leads that were also
       -- targeted by a WhatsApp campaign (hidden entirely before 2026-10-07).
+      ) base
+      ) ranked
+      WHERE ${keep}
       ORDER BY last_activity_at DESC NULLS LAST
-      LIMIT 400
-    `);
+      LIMIT 1500
+    `, params);
 
     res.json(result.rows);
   } catch (err) {

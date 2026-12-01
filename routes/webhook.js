@@ -3,6 +3,17 @@ const pool = require('../config/db');
 const agentService = require('../services/agentService');
 const router = express.Router();
 
+// One AI reply at a time per lead. A lead who sends two quick messages ("Ues", "Yes") used to get
+// two parallel drafts and two replies (2026-10-29). Now the second waits for the first to finish,
+// so it sees our reply in the history and the never-repeat rule holds.
+const replyChains = new Map();
+function serialPerLead(leadId, fn) {
+  const next = (replyChains.get(leadId) || Promise.resolve()).catch(() => {}).then(fn);
+  replyChains.set(leadId, next);
+  next.catch(() => {}).finally(() => { if (replyChains.get(leadId) === next) replyChains.delete(leadId); });
+  return next;
+}
+
 const TEMPLATE_STATUS_MAP = {
   APPROVED: 'approved',
   REJECTED: 'rejected',
@@ -224,8 +235,8 @@ router.post('/whatsapp', async (req, res) => {
             // owner, route the draft through approval (services/cadenceReplyService.js). On any AI
             // failure it sends nothing and alerts the owner, so no OPENAI_API_KEY check needed here.
             if (leadRow.rows[0]?.cadence_managed) {
-              require('../services/cadenceReplyService')
-                .handleCadenceReply({ lead: leadRow.rows[0], channel: 'whatsapp', text: msgText })
+              serialPerLead(leadId, () => require('../services/cadenceReplyService')
+                .handleCadenceReply({ lead: leadRow.rows[0], channel: 'whatsapp', text: msgText }))
                 .then((outcome) => console.log(`[Webhook] Directory lead ${leadId} replied on WhatsApp → ${outcome}`))
                 .catch((e) => {
                   console.error('[CadenceReply] failed:', e.message);
@@ -236,8 +247,8 @@ router.post('/whatsapp', async (req, res) => {
             // Dream Stay ad leads (_docs/resort-crm/plan.md): their own agent answers, books demos,
             // never quotes prices (services/resortReplyService.js).
             if (leadRow.rows[0]?.pipeline === 'resort_crm') {
-              require('../services/resortReplyService')
-                .handleResortReply(leadRow.rows[0], msgText)
+              serialPerLead(leadId, () => require('../services/resortReplyService')
+                .handleResortReply(leadRow.rows[0], msgText))
                 .then((out) => console.log(`[Webhook] Dream Stay lead ${leadId} replied → ${out.gate || out.reason || 'done'}`))
                 .catch((e) => {
                   console.error('[ResortReply] failed:', e.message);
@@ -250,7 +261,7 @@ router.post('/whatsapp', async (req, res) => {
                 console.error('[Agent] ❌ OPENAI_API_KEY not set — agent cannot reply. Add it to Render env vars.');
                 agentService.logAgentAction(leadId, 'whatsapp_reply_failed', { detail: { error: 'OPENAI_API_KEY not set' }, decision: 'error' }).catch(() => {});
               } else {
-                agentService.handleReply(leadRow.rows[0], msgText).catch(e => {
+                serialPerLead(leadId, () => agentService.handleReply(leadRow.rows[0], msgText)).catch(e => {
                   console.error('[Agent] handleReply failed:', e.message);
                   // Logged so a failure shows up in the Live Feed instead of only a Render
                   // log line nobody's watching — this exact silent-failure pattern is why
