@@ -266,8 +266,18 @@ async function connect() {
   const makeWASocket = B.default || B.makeWASocket;
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state: auth, saveCreds } = await B.useMultiFileAuthState(AUTH_DIR);
+  // Ask WhatsApp Web for its live revision first. fetchLatestBaileysVersion() only returns the
+  // constant from Baileys' GitHub master — on 2026-11-30 WhatsApp retired that version and every
+  // connect got 405 "Connection Failure" with no QR (Baileys issue #2943).
   let version;
-  try { ({ version } = await B.fetchLatestBaileysVersion()); } catch { /* library default */ }
+  try {
+    const live = await B.fetchLatestWaWebVersion({});
+    if (live?.isLatest && live.version) version = live.version; // isLatest=false means the lookup failed
+  } catch { /* fall through */ }
+  if (!version) {
+    try { ({ version } = await B.fetchLatestBaileysVersion()); } catch { /* library default */ }
+  }
+  log(`connecting with WA Web version ${version ? version.join('.') : 'library default'}`);
   const pino = require('pino');
 
   sock = makeWASocket({
