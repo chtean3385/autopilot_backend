@@ -5,12 +5,19 @@ const SuppressionService = require('../services/suppressionService');
 const WABAService = require('../services/wabaService');
 const { logAgentAction } = require('../services/replyDeliveryService');
 const PlaybookService = require('../services/playbookService');
-const { escapeHtml, unsubscribeFooterHtml, renderEmailBody } = require('../utils/emailRender');
+const { escapeHtml, unsubscribeFooterHtml, renderEmailBody, htmlToText } = require('../utils/emailRender');
 const { getBackendUrl } = require('../utils/backendUrlConfig');
 const { generateTrackingToken, buildPixelUrl, buildClickUrl } = require('../utils/emailTracking');
 const { getThreadHeaders } = require('../utils/emailThreading');
 
 const router = express.Router();
+
+// Just what they wrote: drop the quoted thread ("On <date> X wrote:" and "> " lines).
+function htmlToPlain(body) {
+  const text = htmlToText(body || '');
+  const cut = text.search(/\n\s*On [\s\S]{0,200}?wrote:\s*\n|\n\s*-{2,}\s*Original Message|\n>/i);
+  return (cut > 0 ? text.slice(0, cut) : text).trim();
+}
 
 async function getApproval(approvalId) {
   const result = await pool.query(
@@ -106,7 +113,47 @@ router.get('/pending', async (req, res) => {
        WHERE pa.status = 'pending'
        ORDER BY pa.created_at ASC`
     );
-    res.json(result.rows);
+    // "Needs you": every lead the AI handed to a human (couldn't understand, buying signal, callback,
+    // nothing new to say …) — all reply paths set needs_attention, so listing them here covers
+    // email + WhatsApp alike. ai_paused = you already took it over in the Inbox, so not listed.
+    const needs = await pool.query(
+      `SELECT hl.id AS lead_id, hl.hotel_name, hl.city, hl.email AS lead_email, hl.whatsapp_number, hl.phone,
+              hl.needs_attention_reason, hl.updated_at,
+              em.body AS email_body, em.subject AS email_subject, em.at AS email_at,
+              em.mailbox_label, em.mailbox_email,
+              wa.response_text AS wa_text, wa.response_received_at AS wa_at
+       FROM hotel_leads hl
+       LEFT JOIN LATERAL (
+         SELECT el.body, el.subject, COALESCE(el.sent_at, el.created_at) AS at,
+                es.label AS mailbox_label, es.from_email AS mailbox_email
+         FROM email_logs el LEFT JOIN email_senders es ON es.id = el.sender_id
+         WHERE el.lead_id = hl.id AND el.direction = 'in'
+         ORDER BY COALESCE(el.sent_at, el.created_at) DESC LIMIT 1
+       ) em ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT ol.response_text, ol.response_received_at FROM outreach_logs ol
+         WHERE ol.lead_id = hl.id AND ol.response_text IS NOT NULL AND ol.is_auto_reply IS NOT TRUE
+         ORDER BY ol.response_received_at DESC NULLS LAST LIMIT 1
+       ) wa ON TRUE
+       WHERE hl.needs_attention = TRUE AND hl.ai_paused IS NOT TRUE
+       ORDER BY hl.updated_at DESC`
+    );
+    const needsItems = needs.rows.map((r) => {
+      const useEmail = r.email_at && (!r.wa_at || new Date(r.email_at) >= new Date(r.wa_at));
+      const message = useEmail ? htmlToPlain(r.email_body) : (r.wa_text || '');
+      return {
+        id: `lead-${r.lead_id}`, type: 'needs_reply', lead_id: r.lead_id,
+        hotel_name: r.hotel_name, city: r.city, lead_email: r.lead_email, whatsapp_number: r.whatsapp_number,
+        created_at: (useEmail ? r.email_at : r.wa_at) || r.updated_at,
+        payload: {
+          reason: r.needs_attention_reason, channel: useEmail ? 'email' : (r.wa_text ? 'whatsapp' : null),
+          message: message.slice(0, 1500), subject: useEmail ? r.email_subject : null,
+          mailboxLabel: useEmail ? r.mailbox_label : null, mailboxEmail: useEmail ? r.mailbox_email : null,
+          phone: r.phone || null,
+        },
+      };
+    });
+    res.json([...needsItems, ...result.rows]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -275,6 +322,23 @@ router.post('/:approvalId/reject', async (req, res) => {
     }
 
     await logAgentAction(approval.lead_id, `${approval.type}_rejected`, { detail: { note: req.body.note || null }, decision: 'reject' });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// "Needs you" card → Mark done: you've handled the lead yourself (replied/called). Clears the flag only;
+// the conversation itself is untouched.
+router.post('/needs-reply/:leadId/done', async (req, res) => {
+  try {
+    const r = await pool.query(
+      `UPDATE hotel_leads SET needs_attention = FALSE, needs_attention_reason = NULL, updated_at = NOW()
+       WHERE id = $1 RETURNING id`,
+      [req.params.leadId]
+    );
+    if (!r.rows[0]) return res.status(404).json({ success: false, error: 'Lead not found' });
+    await logAgentAction(Number(req.params.leadId), 'needs_reply_done', { decision: 'human_handled' });
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });

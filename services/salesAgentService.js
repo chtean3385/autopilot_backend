@@ -327,9 +327,14 @@ const AUTO_REPLY_RE = new RegExp([
   String.raw`\bthis\s+is\s+an?\s+(automated|auto[-\s]?generated|auto)\b`,
 ].join('|'), 'i');
 const OPT_OUT_RE = /\b(not\s+interested|stop|unsubscribe|don'?t\s+(message|contact|call)|remove\s+(me|my\s+number))\b/i;
+// A real person's reply often opens politely ("Thanks for reaching out to us") and then asks for
+// something — 2026-11-30 a lead wrote that + "we require websites… kindly contact me on <phone>"
+// and the regex binned it as an auto-reply. Any of these means a person wants something: never
+// shortcut those, let the GPT gate read them.
+const HUMAN_ASK_RE = /\b(contact|call|ring|phone|whats\s*app)\s+(me|us)\b|\bcall\s*back\b|\b(we|i)\s+(require|need|want|are\s+looking|am\s+looking|would\s+like)\b|\binterested\b|\b(price|cost|quote|quotation|rate|charges?|address|location|meet|visit|demo|sample)\b|(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b/i;
 function looksLikeAutoReply(message) {
   const text = String(message || '');
-  return AUTO_REPLY_RE.test(text) && !OPT_OUT_RE.test(text);
+  return AUTO_REPLY_RE.test(text) && !OPT_OUT_RE.test(text) && !HUMAN_ASK_RE.test(text);
 }
 
 // Flags that were raised only because an auto-reply confused the old gate — cleared once we know
@@ -375,12 +380,14 @@ const REPLY_GATES = ['HANDOFF', 'NOT_INTERESTED', 'UNSURE', 'ROUTINE', 'AUTO_REP
 // AUTO_REPLY (both channels): the business's own bot — email out-of-office, or a WhatsApp Business
 // greeting/away message. Never flagged, never answered.
 async function classifyReplyIntent({ lead, message, conversationHistory, channel = 'whatsapp' }) {
-  if (looksLikeAutoReply(message)) return { gate: 'AUTO_REPLY', reason: 'business auto-responder' };
+  // Regex shortcut is for WhatsApp Business greeting bots only. Email replies always go to GPT —
+  // polite human emails ("Thanks for reaching out…") look like the regex's canned openers.
+  if (channel !== 'email' && looksLikeAutoReply(message)) return { gate: 'AUTO_REPLY', reason: 'business auto-responder' };
   const history = (conversationHistory || []).slice(-10)
     .map(t => `${t.direction === 'in' ? 'Lead' : 'Us'}: ${t.body}`).join('\n');
   const isEmail = channel === 'email';
   const autoReplyRule = isEmail
-    ? '\n- AUTO_REPLY: an automated out-of-office / vacation / "we received your email" responder, not written by a person.'
+    ? '\n- AUTO_REPLY: ONLY a machine-sent out-of-office / vacation / "we received your email, ticket #" responder. If a person wrote it, it is never AUTO_REPLY.'
     : '\n- AUTO_REPLY: the business\'s own WhatsApp Business auto-responder, not a person answering us. Typical: "Greetings from <business>", "Welcome to <business>", "Thank you for contacting us", "we will get back to you", an away/closed-hours notice, a menu of options or packages, a list of services/destinations/rooms, an address or business-hours card, or a form asking US to share name/city/dates/requirements. It does not respond to anything we actually said. Also AUTO_REPLY: a message that only advertises or describes THEIR OWN business (rooms, treatments, tours, offers, "100s of happy customers"), only gives their address/location, or only says "for booking/enquiry call <number>" — in any language (Hindi, Gujarati, etc.). Ask: did a person read our message and answer it? If not, AUTO_REPLY. When a message looks like a canned business greeting, brochure or contact card, pick AUTO_REPLY, never UNSURE or ROUTINE. A short human answer ("yes", "ok", a number, "who is this") is NOT AUTO_REPLY.';
   try {
     const res = await trackedCompletion(client, {
@@ -391,7 +398,8 @@ async function classifyReplyIntent({ lead, message, conversationHistory, channel
 - HANDOFF: shows buying interest, asks about price/quote/cost, asks to be called, wants a demo/meeting, asks for help or support, raises a problem or complaint, or asks something only a salesperson should answer. When unsure between HANDOFF and ROUTINE, pick HANDOFF.
 - NOT_INTERESTED: a clear no — "not interested", "stop", "don't message me".
 - UNSURE: unclear, gibberish, a wrong number, or a language you cannot read.
-- ROUTINE: a simple question answerable from product knowledge, a mild objection, "who is this", "not right now", small talk.${autoReplyRule}` },
+- ROUTINE: a simple question answerable from product knowledge or our company details (our address / office location / map, our website, our phone or email, who we are), a mild objection, "who is this", "not right now", small talk. "Address please" or "where is your office" is ROUTINE, not UNSURE.${autoReplyRule}
+A person who writes a real sentence to us is never AUTO_REPLY, even if it starts with "Thanks for reaching out". If they share their phone number or ask us to contact/call them, that is HANDOFF.` },
         { role: 'user', content: `Conversation so far:\n${history || '(none)'}\n\nLead's latest reply:\n${message}` },
       ],
     }, { purpose: 'sales_agent_reply_gate', leadId: lead.id });

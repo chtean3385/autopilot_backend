@@ -42,6 +42,7 @@ router.get('/count', async (req, res) => {
                COALESCE(el.sent_at, el.created_at) AS last_at, hl.email_last_read_at, hl.email_archived_at
         FROM email_logs el
         JOIN hotel_leads hl ON hl.id = el.lead_id
+        LEFT JOIN email_senders es ON es.id = el.sender_id
         ORDER BY el.lead_id, COALESCE(el.sent_at, el.created_at) DESC
       ) latest
       WHERE direction = 'in'
@@ -62,9 +63,11 @@ router.get('/', async (req, res) => {
         SELECT DISTINCT ON (el.lead_id)
           el.lead_id, el.direction, el.subject, el.body,
           COALESCE(el.sent_at, el.created_at) AS last_at,
+          es.label AS mailbox_label, es.from_email AS mailbox_email,
           hl.hotel_name, hl.email, hl.city, hl.email_status, hl.email_archived_at, hl.status AS lead_status
         FROM email_logs el
         JOIN hotel_leads hl ON hl.id = el.lead_id
+        LEFT JOIN email_senders es ON es.id = el.sender_id
         ORDER BY el.lead_id, COALESCE(el.sent_at, el.created_at) DESC
       ) sub
       ORDER BY last_at DESC
@@ -98,7 +101,9 @@ router.get('/thread/:leadId', async (req, res) => {
     const [leadRes, logsRes, seqRes, scoredActionsRes, researchRes, actionsRes] = await Promise.all([
       pool.query('UPDATE hotel_leads SET email_last_read_at = NOW() WHERE id = $1 RETURNING *', [leadId]),
       pool.query(
-        `SELECT * FROM email_logs WHERE lead_id = $1 ORDER BY COALESCE(sent_at, created_at) ASC`,
+        `SELECT el.*, es.label AS mailbox_label, es.from_email AS mailbox_email
+         FROM email_logs el LEFT JOIN email_senders es ON es.id = el.sender_id
+         WHERE el.lead_id = $1 ORDER BY COALESCE(el.sent_at, el.created_at) ASC`,
         [leadId]
       ),
       pool.query(
@@ -136,6 +141,9 @@ router.get('/thread/:leadId', async (req, res) => {
       clicked_at: log.clicked_at,
       bounced_at: log.bounced_at,
       error: log.error,
+      // The mailbox this went out from / arrived in — reply from the same one.
+      mailbox_label: log.mailbox_label || null,
+      mailbox_email: log.mailbox_email || null,
     }));
     attachScores(messages, scoredActionsRes.rows);
 

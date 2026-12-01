@@ -2,6 +2,7 @@ const OpenAI = require('openai');
 const pool = require('../config/db');
 const { trackedCompletion } = require('../utils/aiUsage');
 const { SCORING_RUBRIC, EMAIL_SCORING_RUBRIC } = require('../utils/humanTone');
+const settingsService = require('./settingsService');
 
 const client = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -107,10 +108,24 @@ Respond with ONLY a JSON object: {"text": "..."${whatsappFields}} where text is 
 // Returns { text, meta }. `meta` is undefined for email; for whatsapp it carries the extra
 // status/redirect fields salesAgentService.js's handleReply() needs (conversation status,
 // alternate-contact redirect) that email replies have no equivalent of.
+// Our own contact facts, so "address please" / "where is your office" gets a real answer instead
+// of a handoff (2026-12-01: a lead asked for the address and got nothing). Editable in Settings.
+const DEFAULT_COMPANY_ADDRESS = 'Dreams Technology, B-111, Swagat Rainforest-2, Kudasan, Gandhinagar-382421';
+const DEFAULT_COMPANY_MAP_LINK = 'https://maps.app.goo.gl/fKpWNfoJCUMqng229';
+async function buildCompanyFacts() {
+  const get = async (k) => { try { return (await settingsService.getSetting(k)) || ''; } catch { return ''; } };
+  const address = (await get('COMPANY_ADDRESS')) || DEFAULT_COMPANY_ADDRESS;
+  const map = (await get('COMPANY_MAP_LINK')) || DEFAULT_COMPANY_MAP_LINK;
+  const site = (await get('OWNER_WEBSITE_URL')) || 'https://dreamstechnology.in/';
+  return 'Our company details (use them when the lead asks for our address, location, office, map, website or phone — give them exactly as written, the map link on its own line):\n'
+    + `Office address: ${address}\nGoogle Maps: ${map}\nWebsite: ${site}\nPhone/WhatsApp: +91 84607 65785`;
+}
+
 async function draftReply(context, revisionFeedback) {
   const { lead, incomingMessage, conversationHistory, playbookExamples, portfolioItems, serviceContext, playbookNotes, agent, channel, extraContext } = context;
   const historyText = buildHistoryText(conversationHistory);
-  const userContent = `${buildLeadContext(lead)}${extraContext ? `\n\n${extraContext}` : ''}${historyText ? `\n\nConversation so far:\n${historyText}` : ''}\n\nLead's latest message:\n${incomingMessage}`;
+  const companyFacts = await buildCompanyFacts();
+  const userContent = `${buildLeadContext(lead)}\n\n${companyFacts}${extraContext ? `\n\n${extraContext}` : ''}${historyText ? `\n\nConversation so far:\n${historyText}` : ''}\n\nLead's latest message:\n${incomingMessage}`;
 
   const response = await trackedCompletion(client, {
     model: 'gpt-4o-mini',
