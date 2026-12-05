@@ -97,8 +97,20 @@ router.post('/:id/crawl', async (req, res) => {
 router.post('/:id/promote', async (req, res) => {
   try {
     const limit = Math.min(parseInt(req.body?.limit, 10) || 25, 200);
-    const stats = await Promotion.promoteEntries({ sourceId: parseInt(req.params.id, 10), limit });
-    res.json({ success: true, stats });
+    const sourceId = parseInt(req.params.id, 10);
+    const stats = await Promotion.promoteEntries({ sourceId, limit });
+    // Where every crawled business of this directory ended up, so the pop-up can explain an
+    // "all done already" click instead of telling the owner to crawl first.
+    const totals = (await pool.query(
+      `SELECT COUNT(*)::int AS total,
+              COUNT(*) FILTER (WHERE lead_id IS NOT NULL AND skip_reason IS NULL)::int AS leads,
+              COUNT(*) FILTER (WHERE skip_reason = 'existing_lead')::int AS existing,
+              COUNT(*) FILTER (WHERE lead_id IS NULL AND skip_reason IS NOT NULL)::int AS skipped,
+              COUNT(*) FILTER (WHERE lead_id IS NULL AND skip_reason IS NULL)::int AS waiting
+       FROM directory_entries WHERE source_id = $1`, [sourceId]
+    )).rows[0];
+    const cadenceOn = String(await require('../services/settingsService').getSetting('CADENCE_ENABLED') || '').toLowerCase() === 'true';
+    res.json({ success: true, stats, totals, cadence_enabled: cadenceOn });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
