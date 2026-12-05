@@ -697,3 +697,10 @@ CREATE TABLE IF NOT EXISTS opportunities (
 );
 CREATE INDEX IF NOT EXISTS idx_opportunities_status ON opportunities(status, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_opportunities_lead ON opportunities(lead_id);
+
+-- "Sale done" button (migrate_sale_done.sql)
+ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS converted_at TIMESTAMP;
+ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_amount NUMERIC(12,2);
+ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_note TEXT;
+ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_effort JSONB;
+CREATE INDEX IF NOT EXISTS idx_hotel_leads_converted_at ON hotel_leads(converted_at) WHERE converted_at IS NOT NULL;

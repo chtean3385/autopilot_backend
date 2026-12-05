@@ -234,6 +234,12 @@ router.post('/whatsapp', async (req, res) => {
             // Directory leads: the cross-channel cadence owns them — stop both channels, alert the
             // owner, route the draft through approval (services/cadenceReplyService.js). On any AI
             // failure it sends nothing and alerts the owner, so no OPENAI_API_KEY check needed here.
+            // "Sale done" customers: no AI, no cadence — the message shows in the Inbox for the owner.
+            if (leadRow.rows[0]?.status === 'converted') {
+              await pool.query('UPDATE hotel_leads SET archived_at = NULL WHERE id = $1', [leadId]).catch(() => {});
+              agentService.logAgentAction(leadId, 'customer_message', { detail: { message: msgText }, decision: 'skipped_sale_done' }).catch(() => {});
+              continue;
+            }
             if (leadRow.rows[0]?.cadence_managed) {
               serialPerLead(leadId, () => require('../services/cadenceReplyService')
                 .handleCadenceReply({ lead: leadRow.rows[0], channel: 'whatsapp', text: msgText }))

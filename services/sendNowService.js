@@ -140,6 +140,7 @@ async function sendNowLocked(leadId) {
   if (!lead) return no('Lead not found.', { notFound: true });
   if (!lead.email) return no('Not sent: this lead has no email address.');
   if (lead.pipeline) return no(`Not sent: this lead belongs to the ${lead.pipeline} pipeline, which sends its own messages.`);
+  if (lead.status === 'converted') return no('Not sent: this lead is a customer (Sale done).');
   if (['not_interested', 'opted_out', 'dead'].includes(lead.status)) return no(`Not sent: the lead is marked "${lead.status.replace('_', ' ')}".`);
   if (['bounced', 'unsubscribed'].includes(lead.email_status)) return no(`Not sent: this address is ${lead.email_status}.`);
   if (await SuppressionService.isSuppressed(lead.email)) return no('Not sent: this address unsubscribed or bounced.');

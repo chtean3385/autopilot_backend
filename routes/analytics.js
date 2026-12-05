@@ -71,6 +71,24 @@ router.get('/', async (req, res) => {
 
 // Live Pipeline: every background job's queue, next run, running-now flag and last result
 // (services/pipelineService.js). Polled every few seconds by the Analytics and Live Feed pages.
+// Sales won (Analytics → Sales tab): every "Sale done" lead + the effort it took. ?from=&to= (YYYY-MM-DD)
+router.get('/sales', async (req, res) => {
+  try {
+    res.json(await require('../services/saleService').salesReport({ from: req.query.from, to: req.query.to }));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Delivery report (Analytics → Reports): ?period=day|week|month&count=N — email + WhatsApp per period.
+router.get('/report', async (req, res) => {
+  try {
+    res.json(await require('../services/deliveryReportService').deliveryReport(req.query.period, req.query.count));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/pipeline', async (req, res) => {
   try {
     res.json(await getPipeline());

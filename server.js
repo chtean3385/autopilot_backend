@@ -262,6 +262,12 @@ async function initDB() {
     ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS email_last_read_at TIMESTAMP;
     -- Email Conversations archive (database/migrate_email_archive.sql)
     ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS email_archived_at TIMESTAMP;
+    -- "Sale done" button (database/migrate_sale_done.sql)
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS converted_at TIMESTAMP;
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_amount NUMERIC(12,2);
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_note TEXT;
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_effort JSONB;
+    CREATE INDEX IF NOT EXISTS idx_hotel_leads_converted_at ON hotel_leads(converted_at) WHERE converted_at IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS hotel_leads_email_unique_idx
       ON hotel_leads (LOWER(email))
       WHERE email IS NOT NULL AND email <> '';

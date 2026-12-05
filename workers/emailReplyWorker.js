@@ -179,6 +179,13 @@ async function handleIncomingMessage(sender, { fromAddress, subject, text, messa
   // A new message brings an archived thread back to the main list (a "no" reply re-archives it below).
   await pool.query('UPDATE hotel_leads SET email_archived_at = NULL WHERE id = $1 AND email_archived_at IS NOT NULL', [lead.id]);
 
+  // "Sale done" customers: the email is logged and back in the list for the owner; no AI reply.
+  if (lead.status === 'converted') {
+    await logAgentAction(lead.id, 'customer_message', { detail: { channel: 'email', subject }, decision: 'skipped_sale_done' }).catch(() => {});
+    console.log(`[ReplyWorker] Customer (sale done) lead ${lead.id} emailed — left for the owner`);
+    return;
+  }
+
   // Opportunity Hunter leads (one application email each): the owner handles every reply personally —
   // mark the opportunity replied, alert the owner, never let the AI answer.
   if (lead.pipeline === 'opportunity') {

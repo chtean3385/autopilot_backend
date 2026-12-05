@@ -299,6 +299,29 @@ router.post('/:id/send-now', async (req, res) => {
   }
 });
 
+// "Sale done" (Inbox + Email pages) → services/saleService.js. Body: { amount?, note? }.
+// Marks the lead converted, takes it out of both conversation lists, stops every automatic touch.
+router.post('/:id/sale', async (req, res) => {
+  try {
+    const r = await require('../services/saleService').markSale(Number(req.params.id), req.body || {});
+    if (!r) return res.status(404).json({ error: 'Lead not found' });
+    res.json({ success: true, ...r });
+  } catch (err) {
+    console.error('[Leads sale]', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+// Undo a mistaken "Sale done". Automation stays stopped (Return to AI / Reactivate follow-ups by hand).
+router.delete('/:id/sale', async (req, res) => {
+  try {
+    const r = await require('../services/saleService').undoSale(Number(req.params.id));
+    if (!r) return res.status(404).json({ error: 'Lead not found or not marked as sale' });
+    res.json({ success: true, ...r });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Call list: owner phoned the lead — off the list (stays in the DB with call_done_at).
 router.post('/:id/call-done', async (req, res) => {
   try {
