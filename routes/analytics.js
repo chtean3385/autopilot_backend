@@ -89,6 +89,24 @@ router.get('/report', async (req, res) => {
   }
 });
 
+// Lead Tracker (sidebar → Lead Tracker): per-lead contacted? / channel / touches / follow-ups / stage.
+// ?stage=&channel=whatsapp|email|both|none&tier=&q=&page=&pageSize= ; &format=csv → every filtered row.
+router.get('/lead-report', async (req, res) => {
+  try {
+    const svc = require('../services/leadReportService');
+    if (req.query.format === 'csv') {
+      const r = await svc.leadReport({ ...req.query, all: true });
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="lead-tracker-${new Date().toISOString().slice(0, 10)}.csv"`);
+      return res.send('﻿' + svc.toCsv(r.rows));
+    }
+    res.json(await svc.leadReport(req.query));
+  } catch (err) {
+    console.error('[Lead report]', err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 router.get('/pipeline', async (req, res) => {
   try {
     res.json(await getPipeline());
