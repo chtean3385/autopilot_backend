@@ -3,6 +3,10 @@ const pool = require('../config/db');
 const SETTINGS_DEFS = [
   { key: 'WHATSAPP_OUTREACH_ENABLED', category: 'WhatsApp (WABA)', description: 'false = stop ALL WhatsApp we start ourselves (directory templates, 12 pm follow-ups, campaigns, agent-task sends, Dream Stay pipeline). AI/staff replies to people who message you first and owner alerts keep working. Default true' },
   { key: 'WA_COLD_TEMPLATES_PER_LEAD', category: 'WhatsApp (WABA)', description: 'Paid WhatsApp templates we send a lead who never replies (12 pm follow-ups + directory cadence). 1 = first message only, no follow-ups; if they reply the AI carries on for free. Each template costs ~Rs 0.86 + GST. Default 1' },
+  { key: 'REACH_ENABLED',           category: 'Reach-out',       description: 'true = make sure every lead gets contacted: leads never contacted, or contacted with nothing scheduled, are queued once and sent an email sequence (verified email) or ONE fresh WhatsApp template. Skips directory, Dream Stay, Opportunity, replied, sale done, opted-out leads. WhatsApp also needs WHATSAPP_OUTREACH_ENABLED. Default false' },
+  { key: 'REACH_WA_PER_DAY',        category: 'Reach-out',       description: 'Reach-out WhatsApp templates per day (10am-6pm IST, best score first). ~Rs 0.86 + GST each. Default 50' },
+  { key: 'REACH_EMAIL_SEQUENCE_ID', category: 'Reach-out',       description: 'Email sequence id that reach-out enrolls verified-email leads into. Blank = the first active email sequence' },
+  { key: 'REACH_INCLUDE_DEAD',      category: 'Reach-out',       description: 'true = dead / no-response leads (never said no) get ONE more try, 30+ days after their last message, on a template they have not had. Default false' },
   { key: 'WABA_PHONE_ID',           category: 'WhatsApp (WABA)', description: 'WhatsApp Business Phone Number ID' },
   { key: 'WABA_BUSINESS_ACCOUNT_ID', category: 'WhatsApp (WABA)', description: 'WhatsApp Business Account ID (WABA ID)' },
   { key: 'WABA_API_TOKEN',           category: 'WhatsApp (WABA)', description: 'Meta System User Access Token', sensitive: true },

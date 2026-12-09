@@ -24,6 +24,7 @@ const JOBS = [
   { key: 'directory_crawl', cron: '*/10 * * * *', every: 'Every 10 min' },
   { key: 'template_pool', cron: '5 10 * * *', tz: IST, every: 'Daily 10:05 am' },
   { key: 'template_sync', cron: '17 * * * *', every: 'Hourly at :17' },
+  { key: 'reach_out', cron: '*/15 * * * *', every: 'Every 15 min (sends 10am-6pm IST)' },
 ];
 
 function nextRun(job) {
@@ -44,7 +45,7 @@ async function getPipeline() {
   const [
     cadenceEnabled, windowOpen, lastRuns,
     cadenceQ, seqQ, emailToday, waToday, senders, followQ, campaignQ, taskQ,
-    verifyQ, researchQ, crawlQ, templateQ, imapSenders,
+    verifyQ, researchQ, crawlQ, templateQ, imapSenders, reachOn, reachQ,
   ] = await Promise.all([
     getSetting('CADENCE_ENABLED'),
     isWithinSendWindow().then((w) => (w && typeof w === 'object' ? !!w.allowed : !!w)).catch(() => null),
@@ -123,6 +124,8 @@ async function getPipeline() {
              COUNT(*) FILTER (WHERE status = 'rejected')::int AS rejected
       FROM waba_templates WHERE auto_generated = TRUE`),
     one(`SELECT COUNT(*) FILTER (WHERE status = 'active' AND imap_config IS NOT NULL)::int AS mailboxes FROM email_senders`),
+    getSetting('REACH_ENABLED'),
+    require('./reachOutService').queueCounts().catch(() => ({})),
   ]);
 
   const runs = Object.fromEntries(lastRuns.rows.map((r) => [r.job_name, {
@@ -185,6 +188,13 @@ async function getPipeline() {
       enabled: true,
       queue: { due: n(campaignQ.live), dueLabel: 'campaigns live', later: n(campaignQ.upcoming), laterLabel: 'upcoming', nextDueAt: campaignQ.next_due || null, held: n(campaignQ.stuck), heldLabel: 'missed their window' },
       today: { done: n(waToday.campaign_sent), failed: null },
+    },
+    {
+      ...base('reach_out'), id: 'reach_out', group: 'whatsapp',
+      name: 'Reach-out (every lead contacted)', what: 'Queues leads never contacted or with nothing scheduled; emails the verified ones, sends one fresh WhatsApp template to the rest (daily cap); failures go to the Call list.',
+      enabled: String(reachOn || '').toLowerCase() === 'true', disabledReason: String(reachOn || '').toLowerCase() === 'true' ? null : 'REACH_ENABLED is off',
+      queue: { due: n(reachQ.wa_waiting), dueLabel: 'waiting for WhatsApp', later: n(reachQ.email_waiting), laterLabel: 'waiting for email', nextDueAt: null },
+      today: { done: n(reachQ.wa_sent_today), failed: n(reachQ.failed_today) },
     },
     {
       ...base('agent_tasks'), id: 'agent_tasks', group: 'system',

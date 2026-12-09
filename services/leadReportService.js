@@ -53,7 +53,8 @@ function baseCte(sinceP) {
     r0 AS (
       SELECT hl.id, hl.hotel_name, hl.owner_name, hl.city, hl.source, hl.channel AS lead_channel,
         hl.whatsapp_number, hl.email, hl.email_status, hl.status AS lead_status, hl.lead_score, hl.lead_tier,
-        hl.created_at, hl.cadence_managed, hl.enroll_sequence_id,
+        hl.created_at, hl.cadence_managed, hl.enroll_sequence_id, hl.reach_queued_at, hl.reach_done_at, hl.reach_channel, hl.reach_result,
+        (lc.lead_id IS NOT NULL) AS has_cadence,
         COALESCE(wa.wa_sent, 0) AS wa_sent, COALESCE(wa.wa_touches, 0) AS wa_touches, COALESCE(wa.wa_failed, 0) AS wa_failed,
         COALESCE(em.em_sent, 0) AS em_sent, COALESCE(em.em_touches, 0) AS em_touches,
         COALESCE(em.em_opened, 0) AS em_opened, COALESCE(em.em_bounced, 0) AS em_bounced,
@@ -84,8 +85,12 @@ function baseCte(sinceP) {
           WHEN email_status = 'unsubscribed' OR lead_status IN ('not_interested', 'opted_out')
             OR (cadence_status IN ('stopped', 'dead') AND COALESCE(cadence_stop_reason, '') ~* 'opt|unsub|not_interested') THEN 'stopped'
           WHEN wa_replied OR em_replied THEN 'replied'
+          -- Waiting in the reach-out queue (services/reachOutService.js), contacted before or not
+          WHEN reach_queued_at IS NOT NULL AND reach_done_at IS NULL THEN 'queue'
+          -- Directory leads not started yet: the directory cadence starts a few new ones every day
           WHEN wa_sent + em_sent = 0 AND (cadence_status = 'active' OR sequence_status = 'active'
-            OR (enroll_sequence_id IS NOT NULL AND sequence_status IS NULL)) THEN 'queue'
+            OR (enroll_sequence_id IS NOT NULL AND sequence_status IS NULL)
+            OR (cadence_managed AND NOT has_cadence)) THEN 'queue'
           WHEN wa_sent + em_sent = 0 THEN 'not_contacted'
           WHEN cadence_status = 'active' OR sequence_status IN ('active', 'waiting_estimate') THEN 'following'
           WHEN cadence_status = 'resting' THEN 'resting'

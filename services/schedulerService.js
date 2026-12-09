@@ -1070,6 +1070,8 @@ async function runFollowUps(trigger = 'cron') {
           AND hl.needs_attention = FALSE
           AND hl.cadence_managed = FALSE AND hl.pipeline IS NULL
           AND hl.whatsapp_number IS NOT NULL
+          -- waiting in the reach-out queue (services/reachOutService.js): don't close it out before its send
+          AND (hl.reach_queued_at IS NULL OR hl.reach_done_at IS NOT NULL)
           AND NOT EXISTS (
             SELECT 1 FROM outreach_logs r WHERE r.lead_id = hl.id AND r.response_received = TRUE
               AND r.is_auto_reply IS NOT TRUE -- their WhatsApp Business bot isn't a reply

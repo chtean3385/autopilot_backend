@@ -268,6 +268,15 @@ async function initDB() {
     ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_note TEXT;
     ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS sale_effort JSONB;
     CREATE INDEX IF NOT EXISTS idx_hotel_leads_converted_at ON hotel_leads(converted_at) WHERE converted_at IS NOT NULL;
+    -- Reach-out job (database/migrate_reach_out.sql)
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS reach_queued_at TIMESTAMP;
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS reach_channel VARCHAR(10);
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS reach_attempts INT NOT NULL DEFAULT 0;
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS reach_last_try_at TIMESTAMP;
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS reach_result VARCHAR(20);
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS reach_error TEXT;
+    ALTER TABLE hotel_leads ADD COLUMN IF NOT EXISTS reach_done_at TIMESTAMP;
+    CREATE INDEX IF NOT EXISTS idx_hotel_leads_reach_queue ON hotel_leads(reach_channel, lead_score DESC) WHERE reach_queued_at IS NOT NULL AND reach_done_at IS NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS hotel_leads_email_unique_idx
       ON hotel_leads (LOWER(email))
       WHERE email IS NOT NULL AND email <> '';
@@ -797,6 +806,7 @@ require('./workers/cadenceWorker');
 require('./workers/freshResendWorker');
 require('./workers/resortPipelineWorker');
 require('./workers/opportunityWorker');
+require('./workers/reachOutWorker');
 require('./services/schedulerService');
 
 const PORT = process.env.PORT || 5000;
